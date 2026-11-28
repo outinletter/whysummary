@@ -31,7 +31,7 @@ function json(obj, status = 200) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/") return json({ ok: true });
     if (request.method !== "POST" || url.pathname !== "/analyze") return json({ error: "not found" }, 404);
@@ -57,6 +57,8 @@ export default {
       body: JSON.stringify({
         model: MODEL,
         max_tokens: 32000,
+        thinking: { type: "disabled" },
+        stream: true,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: SYSTEM },
@@ -67,12 +69,37 @@ export default {
     if (!upstream.ok) {
       return json({ error: `upstream ${upstream.status}`, detail: (await upstream.text()).slice(0, 300) }, 502);
     }
-    const data = await upstream.json();
-    const choice = data?.choices?.[0];
-    const content = choice?.message?.content?.trim();
-    if (!content || choice?.finish_reason === "length") {
-      return json({ error: "empty result", finish_reason: choice?.finish_reason, usage: data?.usage }, 502);
-    }
-    return new Response(content, { headers: { "content-type": "application/json; charset=utf-8" } });
+    // SSE에서 content 조각만 뽑아 그대로 흘려보낸다(연결이 놀지 않게).
+    const { readable, writable } = new TransformStream();
+    const writer = writable.getWriter();
+    const enc = new TextEncoder();
+    const pump = (async () => {
+      const reader = upstream.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, i).trim();
+            buf = buf.slice(i + 1);
+            if (!line.startsWith("data:")) continue;
+            const payload = line.slice(5).trim();
+            if (payload === "[DONE]") continue;
+            try {
+              const delta = JSON.parse(payload)?.choices?.[0]?.delta?.content;
+              if (delta) await writer.write(enc.encode(delta));
+            } catch {}
+          }
+        }
+      } finally {
+        await writer.close();
+      }
+    })();
+    ctx.waitUntil(pump);
+    return new Response(readable, { headers: { "content-type": "text/plain; charset=utf-8" } });
   },
 };
