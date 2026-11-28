@@ -9,9 +9,7 @@ struct ContentView: View {
     @State private var loading = false
     @State private var errorText: String?
     @State private var showImporter = false
-    @State private var showSettings = false
     @State private var showResult = false
-    @AppStorage("model") private var model = "claude-sonnet-5-5"
 
     var body: some View {
         NavigationStack {
@@ -58,12 +56,6 @@ struct ContentView: View {
             }
             .padding()
             .navigationTitle("WhySummary")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                }
-            }
-            .sheet(isPresented: $showSettings) { SettingsView() }
             .navigationDestination(isPresented: $showResult) {
                 if let analysis {
                     ResultView(analysis: analysis, paragraphs: paragraphs)
@@ -88,12 +80,6 @@ struct ContentView: View {
 
     @MainActor
     private func run() async {
-        let key = Keychain.load(account: "anthropic")
-        guard !key.isEmpty else {
-            errorText = "설정에서 API 키를 먼저 입력하세요."
-            showSettings = true
-            return
-        }
         guard input.count <= 30000 else {
             errorText = "글이 너무 깁니다. 3만 자 이하로 넣어 주세요."
             return
@@ -105,7 +91,7 @@ struct ContentView: View {
         errorText = nil
         defer { loading = false }
         do {
-            analysis = try await ClaudeService.analyze(paragraphs: paras, apiKey: key, model: model)
+            analysis = try await AnalysisService.analyze(paragraphs: paras)
             paragraphs = paras
             showResult = true
         } catch {
