@@ -16,20 +16,28 @@ enum AnalysisError: LocalizedError {
 enum AnalysisService {
     static let endpoint = URL(string: "https://whysummary.outinletter.workers.dev/analyze")!
 
-    static func analyze(paragraphs: [String]) async throws -> Analysis {
+    static func analyze(paragraphs: [String], onProgress: @escaping @MainActor (Int) -> Void) async throws -> Analysis {
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.timeoutInterval = 240
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["paragraphs": paragraphs])
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        // 서버가 결과를 조각조각 흘려보내므로 받는 대로 모은다.
+        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count % 512 == 0 { await onProgress(data.count) }
+        }
         guard code == 200 else {
             throw AnalysisError.http(code, String(data: data, encoding: .utf8) ?? "")
         }
+        guard let s = data.firstIndex(of: UInt8(ascii: "{")),
+              let e = data.lastIndex(of: UInt8(ascii: "}")) else { throw AnalysisError.parse }
         do {
-            return try JSONDecoder().decode(Analysis.self, from: data)
+            return try JSONDecoder().decode(Analysis.self, from: data[s...e])
         } catch {
             throw AnalysisError.parse
         }

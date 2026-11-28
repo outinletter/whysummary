@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var analysis: Analysis?
     @State private var paragraphs: [String] = []
     @State private var loading = false
+    @State private var received = 0
     @State private var errorText: String?
     @State private var showImporter = false
     @State private var showResult = false
@@ -42,7 +43,7 @@ struct ContentView: View {
                 Button { Task { await run() } } label: {
                     HStack {
                         if loading { ProgressView().tint(.white) }
-                        Text(loading ? "분석 중…" : "왜 이렇게 요약하는지 보기")
+                        Text(loading ? (received == 0 ? "분석 시작 중…" : "결과 받는 중… \(received / 1024)KB") : "왜 이렇게 요약하는지 보기")
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -88,10 +89,11 @@ struct ContentView: View {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         loading = true
+        received = 0
         errorText = nil
         defer { loading = false }
         do {
-            analysis = try await AnalysisService.analyze(paragraphs: paras)
+            analysis = try await AnalysisService.analyze(paragraphs: paras) { received = $0 }
             paragraphs = paras
             showResult = true
         } catch {
