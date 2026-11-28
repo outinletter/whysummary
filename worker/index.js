@@ -56,7 +56,7 @@ export default {
       },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 8000,
+        max_tokens: 32000,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: SYSTEM },
@@ -68,8 +68,11 @@ export default {
       return json({ error: `upstream ${upstream.status}`, detail: (await upstream.text()).slice(0, 300) }, 502);
     }
     const data = await upstream.json();
-    const content = data?.choices?.[0]?.message?.content?.trim();
-    if (!content) return json({ error: "empty result" }, 502);
+    const choice = data?.choices?.[0];
+    const content = choice?.message?.content?.trim();
+    if (!content || choice?.finish_reason === "length") {
+      return json({ error: "empty result", finish_reason: choice?.finish_reason, usage: data?.usage }, 502);
+    }
     return new Response(content, { headers: { "content-type": "application/json; charset=utf-8" } });
   },
 };
